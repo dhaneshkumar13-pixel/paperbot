@@ -15,6 +15,17 @@ resume = "--resume" in args
 until = args[args.index("--until") + 1] if "--until" in args else None
 
 today = dt.datetime.now(IST)
+if "--check" in args:                      # login-only test, any day/time
+    import breeze_login_auto as bla
+    from breeze_connect import BreezeConnect
+    print("CHECK: logging in to Breeze (headless) ...", flush=True)
+    tok = bla.get_session_token(force_refresh=True)
+    if os.environ.get("GITHUB_ACTIONS"):
+        print(f"::add-mask::{tok}")
+    b = BreezeConnect(api_key=os.environ["BREEZE_API_KEY"])
+    b.generate_session(api_secret=os.environ["BREEZE_API_SECRET"], session_token=tok)
+    print("CHECK PASSED: Breeze login works from this machine. The bot is ready for the next expiry.", flush=True)
+    sys.exit(0)
 if today.weekday() >= 5:
     print("weekend - nothing to do")
     sys.exit(0)

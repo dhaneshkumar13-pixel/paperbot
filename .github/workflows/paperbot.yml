@@ -6,7 +6,13 @@ name: paperbot
 on:
   schedule:
     - cron: "17 3 * * 1-5"        # 08:47 IST (GitHub cron is UTC; it can start a few minutes late)
-  workflow_dispatch: {}            # "Run workflow" button for a manual start / test
+  workflow_dispatch:               # "Run workflow" button
+    inputs:
+      mode:
+        description: "check = login test only; day = normal trading-day run"
+        type: choice
+        options: [check, day]
+        default: check
 
 permissions:
   contents: write                  # lets the afternoon job commit the results into paper/
@@ -29,14 +35,17 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install -r requirements.txt
-      - run: python run_cloud.py --until 12:00
+      - if: github.event.inputs.mode == 'check'
+        run: python run_cloud.py --check
+      - if: github.event.inputs.mode != 'check'
+        run: python run_cloud.py --until 12:00
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: morning, path: paper/, if-no-files-found: ignore, retention-days: 3 }
 
   afternoon:
     needs: morning
-    if: always()
+    if: always() && github.event.inputs.mode != 'check'
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
