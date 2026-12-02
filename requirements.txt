@@ -1,0 +1,4 @@
+breeze-connect
+selenium
+pyotp
+webdriver-manager

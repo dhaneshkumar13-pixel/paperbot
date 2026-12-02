@@ -1,0 +1,59 @@
+# NIFTY V6 PAPER bot on GitHub Actions (free). Places NO orders.
+# Runs every weekday; exits within ~2 minutes on non-expiry days.
+# GitHub's job limit is 6 h, so the day is split: morning (to 12:00) + afternoon (resume to 15:15).
+name: paperbot
+
+on:
+  schedule:
+    - cron: "17 3 * * 1-5"        # 08:47 IST (GitHub cron is UTC; it can start a few minutes late)
+  workflow_dispatch: {}            # "Run workflow" button for a manual start / test
+
+permissions:
+  contents: write                  # lets the afternoon job commit the results into paper/
+
+env:
+  BREEZE_API_KEY: ${{ secrets.BREEZE_API_KEY }}
+  BREEZE_API_SECRET: ${{ secrets.BREEZE_API_SECRET }}
+  BREEZE_USER_ID: ${{ secrets.BREEZE_USER_ID }}
+  BREEZE_PASSWORD: ${{ secrets.BREEZE_PASSWORD }}
+  BREEZE_TOTP_SECRET: ${{ secrets.BREEZE_TOTP_SECRET }}
+  PAPER_DIR: paper
+  TZ: Asia/Kolkata
+
+jobs:
+  morning:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt
+      - run: python run_cloud.py --until 12:00
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: morning, path: paper/, if-no-files-found: ignore, retention-days: 3 }
+
+  afternoon:
+    needs: morning
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { name: morning, path: paper/ }
+      - run: python run_cloud.py --resume
+      - name: commit results
+        if: always()
+        run: |
+          rm -f paper/*_state.json
+          gzip -f paper/*_ticks.csv 2>/dev/null || true
+          git config user.name "paperbot"
+          git config user.email "paperbot@users.noreply.github.com"
+          git add paper/ || true
+          git diff --cached --quiet || (git commit -m "paper results $(date +%F)" && git push)
