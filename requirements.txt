@@ -2,3 +2,6 @@ breeze-connect
 selenium
 pyotp
 webdriver-manager
+numpy
+pandas
+requests

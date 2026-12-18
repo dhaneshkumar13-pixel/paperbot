@@ -1,6 +1,6 @@
-# NIFTY V6 PAPER bot on GitHub Actions (free). Places NO orders.
-# Runs every weekday; exits within ~2 minutes on non-expiry days.
-# GitHub's job limit is 6 h, so the day is split: morning (to 12:00) + afternoon (resume to 15:15).
+# Seven-strategy (A-G) NIFTY PAPER bot on GitHub Actions. Places NO orders.
+# Runs every weekday; exits in under a minute on days when none of A-G has anything to do.
+# GitHub's job limit is 6 h, so the day is split: morning (to 12:30) + afternoon (resume to 15:30).
 name: paperbot
 
 on:
@@ -13,6 +13,8 @@ on:
         type: choice
         options: [check, day]
         default: check
+
+concurrency: paperbot
 
 permissions:
   contents: write                  # lets the afternoon job commit the results into paper/
@@ -38,7 +40,7 @@ jobs:
       - if: github.event.inputs.mode == 'check'
         run: python run_cloud.py --check
       - if: github.event.inputs.mode != 'check'
-        run: python run_cloud.py --until 12:00
+        run: python run_cloud.py --until 12:30
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: morning, path: paper/, if-no-files-found: ignore, retention-days: 3 }
@@ -60,9 +62,7 @@ jobs:
       - name: commit results
         if: always()
         run: |
-          rm -f paper/*_state.json
-          gzip -f paper/*_ticks.csv 2>/dev/null || true
           git config user.name "paperbot"
           git config user.email "paperbot@users.noreply.github.com"
-          git add paper/ || true
+          git add paper/ holidays.json || true
           git diff --cached --quiet || (git commit -m "paper results $(date +%F)" && git push)
