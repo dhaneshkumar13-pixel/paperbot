@@ -1,23 +1,29 @@
-# Seven-strategy (A-G) NIFTY PAPER bot on GitHub Actions. Places NO orders.
-# Runs every weekday; exits in under a minute on days when none of A-G has anything to do.
-# GitHub's job limit is 6 h, so the day is split: morning (to 12:30) + afternoon (resume to 15:30).
+# Seven-strategy (A-G) NIFTY PAPER bot. Places NO orders.
+# GitHub's own timer started runs hours late, so the bot keeps itself awake: each run works or waits for
+# up to ~5 h 40 min (job limit 6 h) and then starts the next run itself (chain.py). Runs hand over at
+# 08:40 IST before a trading day and at 12:30 during one. The daily timer below is only a backup that
+# restarts the chain if it ever breaks; only one run is ever active (concurrency group).
 name: paperbot
 
 on:
   schedule:
-    - cron: "17 3 * * 1-5"        # 08:47 IST (GitHub cron is UTC; it can start a few minutes late)
-  workflow_dispatch:               # "Run workflow" button
+    - cron: "10 3 * * 1-5"         # 08:40 IST backup kick
+    - cron: "30 7 * * 1-5"         # 13:00 IST backup kick
+  workflow_dispatch:
     inputs:
       mode:
-        description: "check = login test only; day = normal trading-day run"
+        description: "run = normal (keeps itself going); check = Breeze login test only"
         type: choice
-        options: [check, day]
-        default: check
+        options: [run, check]
+        default: run
 
-concurrency: paperbot
+concurrency:
+  group: paperbot
+  cancel-in-progress: false
 
 permissions:
-  contents: write                  # lets the afternoon job commit the results into paper/
+  contents: write                  # save results into paper/
+  actions: write                   # start the next run of this workflow
 
 env:
   BREEZE_API_KEY: ${{ secrets.BREEZE_API_KEY }}
@@ -29,9 +35,9 @@ env:
   TZ: Asia/Kolkata
 
 jobs:
-  morning:
+  bot:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 358
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -40,29 +46,18 @@ jobs:
       - if: github.event.inputs.mode == 'check'
         run: python run_cloud.py --check
       - if: github.event.inputs.mode != 'check'
-        run: python run_cloud.py --until 12:30
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: morning, path: paper/, if-no-files-found: ignore, retention-days: 3 }
-
-  afternoon:
-    needs: morning
-    if: always() && github.event.inputs.mode != 'check'
-    runs-on: ubuntu-latest
-    timeout-minutes: 240
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - run: pip install -r requirements.txt
-      - uses: actions/download-artifact@v4
-        continue-on-error: true
-        with: { name: morning, path: paper/ }
-      - run: python run_cloud.py --resume
-      - name: commit results
-        if: always()
+        timeout-minutes: 345
+        run: python chain.py
+      - name: save results
+        if: always() && github.event.inputs.mode != 'check'
         run: |
           git config user.name "paperbot"
           git config user.email "paperbot@users.noreply.github.com"
           git add paper/ holidays.json || true
-          git diff --cached --quiet || (git commit -m "paper results $(date +%F)" && git push)
+          git diff --cached --quiet || git commit -m "paper results $(date '+%F %H:%M')"
+          git pull --rebase -X ours -q || true
+          git push || true
+      - name: start the next run
+        if: always() && github.event.inputs.mode != 'check'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh workflow run paperbot.yml --ref main -f mode=run
